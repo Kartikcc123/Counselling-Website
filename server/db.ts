@@ -239,36 +239,39 @@ async function seedInitialData(): Promise<void> {
   const now = new Date().toISOString();
 
   const settingsCol = getCollection<WebsiteSettings>(COLLECTIONS.websiteSettings);
-  const settingsRow = await settingsCol.findOne({ id: 1 });
-  if (!settingsRow) {
-    await settingsCol.insertOne({
-      id: 1,
-      site_title: 'ACADEMIC PLUS',
-      site_tagline: 'Your Gateway to a Medical Career.',
-      logo_url: '/assets/brand/logo.png',
-      footer_about:
-        'Academic Plus is a dedicated medical and higher education admission counselling organization led by Dr. Ajay Singh Amera, supporting students across Bhilwara, Udaipur, and upcoming Ahmedabad with transparent, rule-compliant guidance.',
-      footer_address:
-        '5-R-40, RC Vyas, Near Mother Terassa School, Choti Puliya Road, Bhilwara, Rajasthan',
-      footer_copyright: '© 2026 Academic Plus. All rights reserved.',
-      call_number: '9413669776',
-      whatsapp_number: '919413669776',
-      whatsapp_default_message:
-        'Hello Academic Plus, I would like admission counselling information for 2026-27.',
-      contact_email: 'info@academicplus.in',
-      social_facebook: '',
-      social_instagram: '',
-      social_youtube: '',
-      social_linkedin: '',
-      promo_banner_enabled: true,
-      promo_banner_text:
-        'Admission Counselling Open 2026–27 for Medical, Nursing, Pharmacy, Paramedical & Higher Education Programs',
-      nav_links: DEFAULT_NAV_LINKS,
-      home_sections: DEFAULT_HOME_SECTIONS,
-      why_choose: DEFAULT_WHY_CHOOSE,
-      updated_at: now,
-    });
-  }
+  await settingsCol.updateOne(
+    { id: 1 },
+    {
+      $setOnInsert: {
+        id: 1,
+        site_title: 'ACADEMIC PLUS',
+        site_tagline: 'Your Gateway to a Medical Career.',
+        logo_url: '/assets/brand/logo.png',
+        footer_about:
+          'Academic Plus is a dedicated medical and higher education admission counselling organization led by Dr. Ajay Singh Amera, supporting students across Bhilwara, Udaipur, and upcoming Ahmedabad with transparent, rule-compliant guidance.',
+        footer_address:
+          '5-R-40, RC Vyas, Near Mother Terassa School, Choti Puliya Road, Bhilwara, Rajasthan',
+        footer_copyright: '© 2026 Academic Plus. All rights reserved.',
+        call_number: '9413669776',
+        whatsapp_number: '919413669776',
+        whatsapp_default_message:
+          'Hello Academic Plus, I would like admission counselling information for 2026-27.',
+        contact_email: 'info@academicplus.in',
+        social_facebook: '',
+        social_instagram: '',
+        social_youtube: '',
+        social_linkedin: '',
+        promo_banner_enabled: true,
+        promo_banner_text:
+          'Admission Counselling Open 2026–27 for Medical, Nursing, Pharmacy, Paramedical & Higher Education Programs',
+        nav_links: DEFAULT_NAV_LINKS,
+        home_sections: DEFAULT_HOME_SECTIONS,
+        why_choose: DEFAULT_WHY_CHOOSE,
+        updated_at: now,
+      },
+    },
+    { upsert: true }
+  );
 
   const bannersCol = getCollection<HeroBanner>(COLLECTIONS.banners);
   if ((await bannersCol.countDocuments()) === 0) {
@@ -291,29 +294,32 @@ async function seedInitialData(): Promise<void> {
   }
 
   const directorCol = getCollection<DirectorProfile>(COLLECTIONS.directorProfile);
-  const directorRow = await directorCol.findOne({ id: 1 });
-  if (!directorRow) {
-    await directorCol.insertOne({
-      id: 1,
-      name: 'Dr. Ajay Singh Amera',
-      designation: 'Director',
-      organization: 'Academic Plus',
-      photo_url: '/assets/brand/director.png',
-      short_bio:
-        'Leading Academic Plus with a student-first ethos, Dr. Ajay Singh Amera mentors aspiring medical, healthcare, and higher education students across Rajasthan and Gujarat with ethical, structured admission counselling.',
-      full_bio:
-        'Dr. Ajay Singh Amera founded Academic Plus to bring structured, honest, and student-centric counselling to families navigating medical, allied healthcare, and professional higher education admissions. With deep familiarity with national and state counselling procedures, college recognition norms, and academic career pathways, he personally oversees mentoring frameworks at our Bhilwara and Udaipur centres while preparing for our upcoming expansion in Ahmedabad.',
-      vision:
-        'To be Rajasthan and Gujarat’s most trusted educational counselling institution—empowering students and parents to make informed, merit-aligned decisions for lifelong medical and professional careers.',
-      mission:
-        'To deliver accurate, transparent, and personalized admission guidance across Medical, Nursing, Pharmacy, Paramedical, and Higher Education courses strictly aligned with applicable regulatory and institutional eligibility norms.',
-      counselling_approach:
-        'Our counselling begins with listening carefully to each student’s academic profile, exam scores, eligibility criteria, and family priorities. We map verified institutional options, clarify NEET and university regulatory rules, assist with registration and documentation, and stay beside every student from choice filling to campus onboarding.',
-      quote:
-        'Dream big—with the right guidance, transparent planning, and steady mentorship, every deserving student can build a bright future.',
-      updated_at: now,
-    });
-  }
+  await directorCol.updateOne(
+    { id: 1 },
+    {
+      $setOnInsert: {
+        id: 1,
+        name: 'Dr. Ajay Singh Amera',
+        designation: 'Director',
+        organization: 'Academic Plus',
+        photo_url: '/assets/brand/director.png',
+        short_bio:
+          'Leading Academic Plus with a student-first ethos, Dr. Ajay Singh Amera mentors aspiring medical, healthcare, and higher education students across Rajasthan and Gujarat with ethical, structured admission counselling.',
+        full_bio:
+          'Dr. Ajay Singh Amera founded Academic Plus to bring structured, honest, and student-centric counselling to families navigating medical, allied healthcare, and professional higher education admissions. With deep familiarity with national and state counselling procedures, college recognition norms, and academic career pathways, he personally oversees mentoring frameworks at our Bhilwara and Udaipur centres while preparing for our upcoming expansion in Ahmedabad.',
+        vision:
+          'To be Rajasthan and Gujarat’s most trusted educational counselling institution—empowering students and parents to make informed, merit-aligned decisions for lifelong medical and professional careers.',
+        mission:
+          'To deliver accurate, transparent, and personalized admission guidance across Medical, Nursing, Pharmacy, Paramedical, and Higher Education courses strictly aligned with applicable regulatory and institutional eligibility norms.',
+        counselling_approach:
+          'Our counselling begins with listening carefully to each student’s academic profile, exam scores, eligibility criteria, and family priorities. We map verified institutional options, clarify NEET and university regulatory rules, assist with registration and documentation, and stay beside every student from choice filling to campus onboarding.',
+        quote:
+          'Dream big—with the right guidance, transparent planning, and steady mentorship, every deserving student can build a bright future.',
+        updated_at: now,
+      },
+    },
+    { upsert: true }
+  );
 
   const categoriesCol = getCollection<CourseCategory>(COLLECTIONS.courseCategories);
   const coursesCol = getCollection<CourseItem>(COLLECTIONS.courses);

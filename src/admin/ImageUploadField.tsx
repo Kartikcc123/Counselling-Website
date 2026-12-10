@@ -23,6 +23,11 @@ export function ImageUploadField({
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setError('Image must be 4MB or smaller.');
+      if (inputRef.current) inputRef.current.value = '';
+      return;
+    }
     setError(null);
     setUploading(true);
     try {

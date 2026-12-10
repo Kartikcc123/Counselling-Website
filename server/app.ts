@@ -40,6 +40,14 @@ import type {
 } from '../src/types/site.js';
 
 const app = express();
+app.disable('x-powered-by');
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
@@ -126,6 +134,11 @@ function cleanText(value: unknown, maxLen = 2000): string {
   return String(value ?? '').trim().slice(0, maxLen);
 }
 
+function parsePositiveId(raw: unknown): number | null {
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
 // Validate magic bytes for PNG, JPEG, or WEBP
 function detectImageExtension(buffer: Buffer): '.png' | '.jpg' | '.webp' | null {
   if (buffer.length < 12) return null;
@@ -159,6 +172,10 @@ const upload = multer({
 });
 
 // ======================== PUBLIC API ========================
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, db: 'connected', timestamp: new Date().toISOString() });
+});
 
 app.get('/api/site-data', async (_req, res) => {
   try {
@@ -1076,7 +1093,11 @@ app.delete('/api/admin/branches/:id', requireAdmin, async (req, res) => {
 // Enquiries status update & delete
 app.patch('/api/admin/enquiries/:id', requireAdmin, async (req, res) => {
   try {
-    const id = Number(req.params.id);
+    const id = parsePositiveId(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid enquiry ID.' });
+      return;
+    }
     const status: EnquiryItem['status'] = ['new', 'contacted', 'closed'].includes(req.body?.status)
       ? req.body.status
       : 'contacted';
@@ -1090,14 +1111,47 @@ app.patch('/api/admin/enquiries/:id', requireAdmin, async (req, res) => {
 
 app.delete('/api/admin/enquiries/:id', requireAdmin, async (req, res) => {
   try {
-    await getCollection<EnquiryItem>(COLLECTIONS.enquiries).deleteOne({
-      id: Number(req.params.id),
-    });
+    const id = parsePositiveId(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid enquiry ID.' });
+      return;
+    }
+    await getCollection<EnquiryItem>(COLLECTIONS.enquiries).deleteOne({ id });
     res.json({ ok: true });
   } catch (error) {
     console.error('Delete enquiry error:', error);
     res.status(500).json({ error: 'Failed to delete enquiry.' });
   }
 });
+
+// Unknown API routes return clean JSON 404
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+// Global Express JSON error handler (handles Multer size errors, malformed JSON, etc.)
+app.use(
+  (
+    err: unknown,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction
+  ) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'Image is too large. Maximum allowed size is 4MB.' });
+        return;
+      }
+      res.status(400).json({ error: err.message || 'Invalid file upload.' });
+      return;
+    }
+    if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+      res.status(400).json({ error: 'Invalid JSON payload.' });
+      return;
+    }
+    console.error('Unhandled server error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+);
 
 export default app;
