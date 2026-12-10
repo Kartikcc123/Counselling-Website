@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy-950: #0a1324;
+  --color-navy-900: #101d36;
+  --color-navy-800: #18294a;
+  --color-navy-700: #223861;
+  --color-gold-500: #f5b400;
+  --color-gold-600: #d99f00;
+  --color-gold-400: #ffc526;
+  --color-canvas: #f8f9fc;
+  --color-ink: #111111;
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: #f8f9fc;
+    color: #111111;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+@keyframes subtle-wa-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 211, 102, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 12px rgba(37, 211, 102, 0);
+  }
+}
+
+@keyframes subtle-call-ring {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  88% {
+    transform: rotate(-10deg) scale(1.04);
+  }
+  92% {
+    transform: rotate(10deg) scale(1.04);
+  }
+  96% {
+    transform: rotate(-6deg) scale(1.02);
+  }
+}
+
+.animate-wa-pulse {
+  animation: subtle-wa-pulse 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-call-attention {
+  animation: subtle-call-ring 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-wa-pulse,
+  .animate-call-attention {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
