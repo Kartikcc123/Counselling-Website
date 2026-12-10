@@ -1,6 +1,4 @@
-import Database from 'better-sqlite3';
-import fs from 'fs';
-import path from 'path';
+import { Binary, MongoClient, type Collection, type Db, type Document } from 'mongodb';
 import type {
   BranchItem,
   CourseCategory,
@@ -18,15 +16,55 @@ import type {
   WhyChooseItem,
 } from '../src/types/site.ts';
 
-const dataDir = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+export interface CounterDoc {
+  _id: string;
+  seq: number;
 }
 
-export const dbPath = path.join(dataDir, 'academic_plus.db');
-export const db = new Database(dbPath);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+export interface AdminUserDoc {
+  id: number;
+  email: string;
+  username: string;
+  full_name: string;
+  password_hash: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminSessionDoc {
+  token: string;
+  admin_id: number;
+  is_env_admin: boolean;
+  env_email: string | null;
+  expires_at: string;
+  expires_at_date: Date;
+  created_at: string;
+}
+
+export interface UploadedMediaDoc {
+  filename: string;
+  content_type: string;
+  size: number;
+  data: Binary;
+  created_at: string;
+}
+
+export const COLLECTIONS = {
+  counters: 'counters',
+  adminUsers: 'admin_users',
+  adminSessions: 'admin_sessions',
+  uploadedMedia: 'uploaded_media',
+  websiteSettings: 'website_settings',
+  banners: 'banners',
+  directorProfile: 'director_profile',
+  courseCategories: 'course_categories',
+  courses: 'courses',
+  students: 'students',
+  teachers: 'teachers',
+  results: 'results',
+  branches: 'branches',
+  enquiries: 'enquiries',
+} as const;
 
 const DEFAULT_NAV_LINKS: NavLinkItem[] = [
   { label: 'Home', path: '/', enabled: true },
@@ -78,283 +116,235 @@ const DEFAULT_WHY_CHOOSE: WhyChooseItem[] = [
   },
 ];
 
-export function initDatabase(): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS admin_users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      email TEXT NOT NULL UNIQUE,
-      username TEXT NOT NULL UNIQUE,
-      full_name TEXT NOT NULL DEFAULT 'Administrator',
-      password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
+let client: MongoClient | null = null;
+let database: Db | null = null;
+let connectPromise: Promise<Db> | null = null;
 
-    CREATE TABLE IF NOT EXISTS admin_sessions (
-      token TEXT PRIMARY KEY,
-      admin_id INTEGER NOT NULL,
-      is_env_admin INTEGER NOT NULL DEFAULT 0,
-      env_email TEXT,
-      expires_at TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+function getMongoConfig(): { uri: string; dbName: string } {
+  const uri = (process.env.MONGODB_URI || '').trim();
+  const dbName = (process.env.MONGODB_DB || 'counselling_website').trim() || 'counselling_website';
+  if (!uri) {
+    throw new Error(
+      'MONGODB_URI is not set. Please configure MONGODB_URI in your .env file or hosting environment.'
     );
-
-    CREATE TABLE IF NOT EXISTS website_settings (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      site_title TEXT NOT NULL,
-      site_tagline TEXT NOT NULL,
-      logo_url TEXT NOT NULL,
-      footer_about TEXT NOT NULL,
-      footer_address TEXT NOT NULL,
-      footer_copyright TEXT NOT NULL,
-      call_number TEXT NOT NULL,
-      whatsapp_number TEXT NOT NULL,
-      whatsapp_default_message TEXT NOT NULL,
-      contact_email TEXT NOT NULL,
-      social_facebook TEXT NOT NULL DEFAULT '',
-      social_instagram TEXT NOT NULL DEFAULT '',
-      social_youtube TEXT NOT NULL DEFAULT '',
-      social_linkedin TEXT NOT NULL DEFAULT '',
-      promo_banner_enabled INTEGER NOT NULL DEFAULT 1,
-      promo_banner_text TEXT NOT NULL DEFAULT '',
-      nav_links_json TEXT NOT NULL,
-      home_sections_json TEXT NOT NULL,
-      why_choose_json TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS banners (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      badge_text TEXT NOT NULL DEFAULT '',
-      headline TEXT NOT NULL,
-      subheadline TEXT NOT NULL DEFAULT '',
-      description TEXT NOT NULL DEFAULT '',
-      primary_cta_label TEXT NOT NULL DEFAULT 'Explore Courses',
-      primary_cta_link TEXT NOT NULL DEFAULT '/courses',
-      secondary_cta_label TEXT NOT NULL DEFAULT 'Contact Us',
-      secondary_cta_link TEXT NOT NULL DEFAULT '/contact',
-      image_url TEXT NOT NULL DEFAULT '',
-      is_active INTEGER NOT NULL DEFAULT 1,
-      display_order INTEGER NOT NULL DEFAULT 1
-    );
-
-    CREATE TABLE IF NOT EXISTS director_profile (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      name TEXT NOT NULL,
-      designation TEXT NOT NULL,
-      organization TEXT NOT NULL,
-      photo_url TEXT NOT NULL,
-      short_bio TEXT NOT NULL,
-      full_bio TEXT NOT NULL,
-      vision TEXT NOT NULL,
-      mission TEXT NOT NULL,
-      counselling_approach TEXT NOT NULL,
-      quote TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS course_categories (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      slug TEXT NOT NULL UNIQUE,
-      description TEXT NOT NULL DEFAULT '',
-      display_order INTEGER NOT NULL DEFAULT 1
-    );
-
-    CREATE TABLE IF NOT EXISTS courses (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      category_id INTEGER NOT NULL,
-      name TEXT NOT NULL,
-      short_name TEXT NOT NULL DEFAULT '',
-      short_description TEXT NOT NULL DEFAULT '',
-      details TEXT NOT NULL DEFAULT '',
-      eligibility_note TEXT NOT NULL DEFAULT '',
-      duration TEXT NOT NULL DEFAULT '',
-      icon_name TEXT NOT NULL DEFAULT 'GraduationCap',
-      image_url TEXT NOT NULL DEFAULT '',
-      is_popular INTEGER NOT NULL DEFAULT 0,
-      display_order INTEGER NOT NULL DEFAULT 1,
-      FOREIGN KEY (category_id) REFERENCES course_categories(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS students (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      photo_url TEXT NOT NULL DEFAULT '',
-      course_or_achievement TEXT NOT NULL DEFAULT '',
-      college_name TEXT NOT NULL DEFAULT '',
-      achievement_details TEXT NOT NULL DEFAULT '',
-      academic_year TEXT NOT NULL DEFAULT '2026–27',
-      is_demo INTEGER NOT NULL DEFAULT 0,
-      display_order INTEGER NOT NULL DEFAULT 1
-    );
-
-    CREATE TABLE IF NOT EXISTS teachers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      photo_url TEXT NOT NULL DEFAULT '',
-      qualification TEXT NOT NULL DEFAULT '',
-      specialization TEXT NOT NULL DEFAULT '',
-      short_intro TEXT NOT NULL DEFAULT '',
-      display_order INTEGER NOT NULL DEFAULT 1
-    );
-
-    CREATE TABLE IF NOT EXISTS results (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      student_name TEXT NOT NULL,
-      photo_url TEXT NOT NULL DEFAULT '',
-      course TEXT NOT NULL DEFAULT '',
-      college_name TEXT NOT NULL DEFAULT '',
-      academic_year TEXT NOT NULL DEFAULT '2026–27',
-      achievement_highlight TEXT NOT NULL DEFAULT '',
-      description TEXT NOT NULL DEFAULT '',
-      display_order INTEGER NOT NULL DEFAULT 1
-    );
-
-    CREATE TABLE IF NOT EXISTS branches (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      city TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'operational',
-      address TEXT NOT NULL DEFAULT '',
-      phone TEXT NOT NULL DEFAULT '',
-      email TEXT NOT NULL DEFAULT '',
-      timings TEXT NOT NULL DEFAULT 'Mon – Sat, 10:00 AM – 6:30 PM',
-      maps_url TEXT NOT NULL DEFAULT '',
-      image_url TEXT NOT NULL DEFAULT '',
-      description TEXT NOT NULL DEFAULT '',
-      is_main INTEGER NOT NULL DEFAULT 0,
-      display_order INTEGER NOT NULL DEFAULT 1
-    );
-
-    CREATE TABLE IF NOT EXISTS enquiries (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      student_name TEXT NOT NULL,
-      mobile_number TEXT NOT NULL,
-      interested_course TEXT NOT NULL,
-      preferred_branch TEXT NOT NULL,
-      message TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'new',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-  `);
-
-  seedInitialData();
+  }
+  return { uri, dbName };
 }
 
-function seedInitialData(): void {
-  const settingsRow = db.prepare('SELECT id FROM website_settings WHERE id = 1').get();
+export async function connectToDatabase(): Promise<Db> {
+  if (database) {
+    return database;
+  }
+  if (!connectPromise) {
+    connectPromise = (async () => {
+      const { uri, dbName } = getMongoConfig();
+      const nextClient = new MongoClient(uri, {
+        maxPoolSize: 10,
+        serverSelectionTimeoutMS: 10000,
+      });
+      await nextClient.connect();
+      client = nextClient;
+      database = nextClient.db(dbName);
+      return database;
+    })().catch((err) => {
+      connectPromise = null;
+      throw err;
+    });
+  }
+  return connectPromise;
+}
+
+export function getDb(): Db {
+  if (!database) {
+    throw new Error('MongoDB is not connected yet. Call initDatabase() before querying.');
+  }
+  return database;
+}
+
+export function getCollection<T extends Document = Document>(name: string): Collection<T> {
+  return getDb().collection<T>(name);
+}
+
+export async function closeDatabase(): Promise<void> {
+  if (client) {
+    await client.close();
+    client = null;
+    database = null;
+    connectPromise = null;
+  }
+}
+
+export async function getNextSequence(sequenceName: string): Promise<number> {
+  const counters = getCollection<CounterDoc>(COLLECTIONS.counters);
+  const result = await counters.findOneAndUpdate(
+    { _id: sequenceName },
+    { $inc: { seq: 1 } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  return Number(result?.seq ?? 1);
+}
+
+export async function getMaxDisplayOrder(collectionName: string): Promise<number> {
+  const doc = await getCollection(collectionName)
+    .find({}, { projection: { display_order: 1 } })
+    .sort({ display_order: -1 })
+    .limit(1)
+    .next();
+  return Number(doc?.display_order ?? 0);
+}
+
+async function ensureIndexes(): Promise<void> {
+  await Promise.all([
+    getCollection<AdminUserDoc>(COLLECTIONS.adminUsers).createIndex({ id: 1 }, { unique: true }),
+    getCollection<AdminUserDoc>(COLLECTIONS.adminUsers).createIndex({ email: 1 }, { unique: true }),
+    getCollection<AdminUserDoc>(COLLECTIONS.adminUsers).createIndex({ username: 1 }, { unique: true }),
+
+    getCollection<AdminSessionDoc>(COLLECTIONS.adminSessions).createIndex({ token: 1 }, { unique: true }),
+    getCollection<AdminSessionDoc>(COLLECTIONS.adminSessions).createIndex(
+      { expires_at_date: 1 },
+      { expireAfterSeconds: 0 }
+    ),
+
+    getCollection<WebsiteSettings>(COLLECTIONS.websiteSettings).createIndex({ id: 1 }, { unique: true }),
+    getCollection<HeroBanner>(COLLECTIONS.banners).createIndex({ id: 1 }, { unique: true }),
+    getCollection<DirectorProfile>(COLLECTIONS.directorProfile).createIndex({ id: 1 }, { unique: true }),
+
+    getCollection<CourseCategory>(COLLECTIONS.courseCategories).createIndex({ id: 1 }, { unique: true }),
+    getCollection<CourseCategory>(COLLECTIONS.courseCategories).createIndex({ slug: 1 }, { unique: true }),
+
+    getCollection<CourseItem>(COLLECTIONS.courses).createIndex({ id: 1 }, { unique: true }),
+    getCollection<CourseItem>(COLLECTIONS.courses).createIndex({ category_id: 1 }),
+
+    getCollection<StudentProfile>(COLLECTIONS.students).createIndex({ id: 1 }, { unique: true }),
+    getCollection<TeacherProfile>(COLLECTIONS.teachers).createIndex({ id: 1 }, { unique: true }),
+    getCollection<ResultItem>(COLLECTIONS.results).createIndex({ id: 1 }, { unique: true }),
+    getCollection<BranchItem>(COLLECTIONS.branches).createIndex({ id: 1 }, { unique: true }),
+
+    getCollection<EnquiryItem>(COLLECTIONS.enquiries).createIndex({ id: 1 }, { unique: true }),
+    getCollection<EnquiryItem>(COLLECTIONS.enquiries).createIndex({ status: 1 }),
+    getCollection<UploadedMediaDoc>(COLLECTIONS.uploadedMedia).createIndex(
+      { filename: 1 },
+      { unique: true }
+    ),
+  ]);
+}
+
+export async function initDatabase(): Promise<void> {
+  await connectToDatabase();
+  await ensureIndexes();
+  await seedInitialData();
+}
+
+async function seedInitialData(): Promise<void> {
+  const now = new Date().toISOString();
+
+  const settingsCol = getCollection<WebsiteSettings>(COLLECTIONS.websiteSettings);
+  const settingsRow = await settingsCol.findOne({ id: 1 });
   if (!settingsRow) {
-    db.prepare(`
-      INSERT INTO website_settings (
-        id, site_title, site_tagline, logo_url,
-        footer_about, footer_address, footer_copyright,
-        call_number, whatsapp_number, whatsapp_default_message, contact_email,
-        social_facebook, social_instagram, social_youtube, social_linkedin,
-        promo_banner_enabled, promo_banner_text,
-        nav_links_json, home_sections_json, why_choose_json
-      ) VALUES (
-        1, ?, ?, ?,
-        ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, ?,
-        ?, ?, ?
-      )
-    `).run(
-      'ACADEMIC PLUS',
-      'Your Gateway to a Medical Career.',
-      '/assets/brand/logo.png',
-      'Academic Plus is a dedicated medical and higher education admission counselling organization led by Dr. Ajay Singh Amera, supporting students across Bhilwara, Udaipur, and upcoming Ahmedabad with transparent, rule-compliant guidance.',
-      '5-R-40, RC Vyas, Near Mother Terassa School, Choti Puliya Road, Bhilwara, Rajasthan',
-      '© 2026 Academic Plus. All rights reserved.',
-      '9413669776',
-      '919413669776',
-      'Hello Academic Plus, I would like admission counselling information for 2026-27.',
-      'info@academicplus.in',
-      '',
-      '',
-      '',
-      '',
-      1,
-      'Admission Counselling Open 2026–27 for Medical, Nursing, Pharmacy, Paramedical & Higher Education Programs',
-      JSON.stringify(DEFAULT_NAV_LINKS),
-      JSON.stringify(DEFAULT_HOME_SECTIONS),
-      JSON.stringify(DEFAULT_WHY_CHOOSE)
-    );
+    await settingsCol.insertOne({
+      id: 1,
+      site_title: 'ACADEMIC PLUS',
+      site_tagline: 'Your Gateway to a Medical Career.',
+      logo_url: '/assets/brand/logo.png',
+      footer_about:
+        'Academic Plus is a dedicated medical and higher education admission counselling organization led by Dr. Ajay Singh Amera, supporting students across Bhilwara, Udaipur, and upcoming Ahmedabad with transparent, rule-compliant guidance.',
+      footer_address:
+        '5-R-40, RC Vyas, Near Mother Terassa School, Choti Puliya Road, Bhilwara, Rajasthan',
+      footer_copyright: '© 2026 Academic Plus. All rights reserved.',
+      call_number: '9413669776',
+      whatsapp_number: '919413669776',
+      whatsapp_default_message:
+        'Hello Academic Plus, I would like admission counselling information for 2026-27.',
+      contact_email: 'info@academicplus.in',
+      social_facebook: '',
+      social_instagram: '',
+      social_youtube: '',
+      social_linkedin: '',
+      promo_banner_enabled: true,
+      promo_banner_text:
+        'Admission Counselling Open 2026–27 for Medical, Nursing, Pharmacy, Paramedical & Higher Education Programs',
+      nav_links: DEFAULT_NAV_LINKS,
+      home_sections: DEFAULT_HOME_SECTIONS,
+      why_choose: DEFAULT_WHY_CHOOSE,
+      updated_at: now,
+    });
   }
 
-  const bannerCount = db.prepare('SELECT COUNT(*) as c FROM banners').get() as { c: number };
-  if (bannerCount.c === 0) {
-    db.prepare(`
-      INSERT INTO banners (
-        badge_text, headline, subheadline, description,
-        primary_cta_label, primary_cta_link,
-        secondary_cta_label, secondary_cta_link,
-        image_url, is_active, display_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
-    `).run(
-      'Admission Open 2026–27',
-      'Your Gateway to a Medical Career.',
-      'Medical & Higher Education Admission Counselling',
-      'Under the visionary leadership of Dr. Ajay Singh Amera, Academic Plus guides aspiring students and families through MBBS, Nursing, Pharmacy, Paramedical, and Higher Education admissions with clarity, accuracy, and dedicated personal counselling.',
-      'Explore Courses',
-      '/courses',
-      'Contact Us',
-      '/contact',
-      '/assets/brand/director.png'
-    );
+  const bannersCol = getCollection<HeroBanner>(COLLECTIONS.banners);
+  if ((await bannersCol.countDocuments()) === 0) {
+    const id = await getNextSequence(COLLECTIONS.banners);
+    await bannersCol.insertOne({
+      id,
+      badge_text: 'Admission Open 2026–27',
+      headline: 'Your Gateway to a Medical Career.',
+      subheadline: 'Medical & Higher Education Admission Counselling',
+      description:
+        'Under the visionary leadership of Dr. Ajay Singh Amera, Academic Plus guides aspiring students and families through MBBS, Nursing, Pharmacy, Paramedical, and Higher Education admissions with clarity, accuracy, and dedicated personal counselling.',
+      primary_cta_label: 'Explore Courses',
+      primary_cta_link: '/courses',
+      secondary_cta_label: 'Contact Us',
+      secondary_cta_link: '/contact',
+      image_url: '/assets/brand/director.png',
+      is_active: true,
+      display_order: 1,
+    });
   }
 
-  const directorRow = db.prepare('SELECT id FROM director_profile WHERE id = 1').get();
+  const directorCol = getCollection<DirectorProfile>(COLLECTIONS.directorProfile);
+  const directorRow = await directorCol.findOne({ id: 1 });
   if (!directorRow) {
-    db.prepare(`
-      INSERT INTO director_profile (
-        id, name, designation, organization, photo_url,
-        short_bio, full_bio, vision, mission, counselling_approach, quote
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      'Dr. Ajay Singh Amera',
-      'Director',
-      'Academic Plus',
-      '/assets/brand/director.png',
-      'Leading Academic Plus with a student-first ethos, Dr. Ajay Singh Amera mentors aspiring medical, healthcare, and higher education students across Rajasthan and Gujarat with ethical, structured admission counselling.',
-      'Dr. Ajay Singh Amera founded Academic Plus to bring structured, honest, and student-centric counselling to families navigating medical, allied healthcare, and professional higher education admissions. With deep familiarity with national and state counselling procedures, college recognition norms, and academic career pathways, he personally oversees mentoring frameworks at our Bhilwara and Udaipur centres while preparing for our upcoming expansion in Ahmedabad.',
-      'To be Rajasthan and Gujarat’s most trusted educational counselling institution—empowering students and parents to make informed, merit-aligned decisions for lifelong medical and professional careers.',
-      'To deliver accurate, transparent, and personalized admission guidance across Medical, Nursing, Pharmacy, Paramedical, and Higher Education courses strictly aligned with applicable regulatory and institutional eligibility norms.',
-      'Our counselling begins with listening carefully to each student’s academic profile, exam scores, eligibility criteria, and family priorities. We map verified institutional options, clarify NEET and university regulatory rules, assist with registration and documentation, and stay beside every student from choice filling to campus onboarding.',
-      'Dream big—with the right guidance, transparent planning, and steady mentorship, every deserving student can build a bright future.'
-    );
+    await directorCol.insertOne({
+      id: 1,
+      name: 'Dr. Ajay Singh Amera',
+      designation: 'Director',
+      organization: 'Academic Plus',
+      photo_url: '/assets/brand/director.png',
+      short_bio:
+        'Leading Academic Plus with a student-first ethos, Dr. Ajay Singh Amera mentors aspiring medical, healthcare, and higher education students across Rajasthan and Gujarat with ethical, structured admission counselling.',
+      full_bio:
+        'Dr. Ajay Singh Amera founded Academic Plus to bring structured, honest, and student-centric counselling to families navigating medical, allied healthcare, and professional higher education admissions. With deep familiarity with national and state counselling procedures, college recognition norms, and academic career pathways, he personally oversees mentoring frameworks at our Bhilwara and Udaipur centres while preparing for our upcoming expansion in Ahmedabad.',
+      vision:
+        'To be Rajasthan and Gujarat’s most trusted educational counselling institution—empowering students and parents to make informed, merit-aligned decisions for lifelong medical and professional careers.',
+      mission:
+        'To deliver accurate, transparent, and personalized admission guidance across Medical, Nursing, Pharmacy, Paramedical, and Higher Education courses strictly aligned with applicable regulatory and institutional eligibility norms.',
+      counselling_approach:
+        'Our counselling begins with listening carefully to each student’s academic profile, exam scores, eligibility criteria, and family priorities. We map verified institutional options, clarify NEET and university regulatory rules, assist with registration and documentation, and stay beside every student from choice filling to campus onboarding.',
+      quote:
+        'Dream big—with the right guidance, transparent planning, and steady mentorship, every deserving student can build a bright future.',
+      updated_at: now,
+    });
   }
 
-  const categoryCount = db.prepare('SELECT COUNT(*) as c FROM course_categories').get() as { c: number };
-  if (categoryCount.c === 0) {
-    const insertCat = db.prepare(
-      'INSERT INTO course_categories (name, slug, description, display_order) VALUES (?, ?, ?, ?)'
-    );
+  const categoriesCol = getCollection<CourseCategory>(COLLECTIONS.courseCategories);
+  const coursesCol = getCollection<CourseItem>(COLLECTIONS.courses);
+  if ((await categoriesCol.countDocuments()) === 0) {
     const categoriesSeed = [
       {
         name: 'Higher Education',
         slug: 'higher-education',
-        description: 'Undergraduate medical, dental, AYUSH, physiotherapy, and naturopathy degree programmes.',
+        description:
+          'Undergraduate medical, dental, AYUSH, physiotherapy, and naturopathy degree programmes.',
         order: 1,
       },
       {
         name: 'Nursing',
         slug: 'nursing',
-        description: 'Recognized diploma, undergraduate, and postgraduate nursing pathways for clinical healthcare careers.',
+        description:
+          'Recognized diploma, undergraduate, and postgraduate nursing pathways for clinical healthcare careers.',
         order: 2,
       },
       {
         name: 'Pharmacy',
         slug: 'pharmacy',
-        description: 'Pharmaceutical sciences programmes preparing licensed pharmacists and research professionals.',
+        description:
+          'Pharmaceutical sciences programmes preparing licensed pharmacists and research professionals.',
         order: 3,
       },
       {
         name: 'Paramedical',
         slug: 'paramedical',
-        description: 'Job-oriented allied healthcare specialisations in diagnostics, imaging, cardiology, and emergency care.',
+        description:
+          'Job-oriented allied healthcare specialisations in diagnostics, imaging, cardiology, and emergency care.',
         order: 4,
       },
       {
@@ -367,16 +357,16 @@ function seedInitialData(): void {
 
     const catIds: Record<string, number> = {};
     for (const cat of categoriesSeed) {
-      const info = insertCat.run(cat.name, cat.slug, cat.description, cat.order);
-      catIds[cat.slug] = Number(info.lastInsertRowid);
+      const id = await getNextSequence(COLLECTIONS.courseCategories);
+      await categoriesCol.insertOne({
+        id,
+        name: cat.name,
+        slug: cat.slug,
+        description: cat.description,
+        display_order: cat.order,
+      });
+      catIds[cat.slug] = id;
     }
-
-    const insertCourse = db.prepare(`
-      INSERT INTO courses (
-        category_id, name, short_name, short_description, details,
-        eligibility_note, duration, icon_name, image_url, is_popular, display_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
 
     const coursesSeed = [
       // Higher Education
@@ -391,7 +381,7 @@ function seedInitialData(): void {
           'Requires 10+2 with Physics, Chemistry & Biology and a valid NEET-UG qualifying score as per NMC regulations.',
         duration: '5.5 Years (incl. Internship)',
         icon: 'Stethoscope',
-        popular: 1,
+        popular: true,
         order: 1,
       },
       {
@@ -405,7 +395,7 @@ function seedInitialData(): void {
           'Requires 10+2 (PCB) and valid NEET-UG qualification according to Dental Council of India (DCI) norms.',
         duration: '5 Years (incl. Internship)',
         icon: 'HeartPulse',
-        popular: 1,
+        popular: true,
         order: 2,
       },
       {
@@ -419,7 +409,7 @@ function seedInitialData(): void {
           'Requires 10+2 (PCB) and valid NEET-UG qualification as per NCH / AACCC & state AYUSH counselling rules.',
         duration: '5.5 Years (incl. Internship)',
         icon: 'Activity',
-        popular: 0,
+        popular: false,
         order: 3,
       },
       {
@@ -433,7 +423,7 @@ function seedInitialData(): void {
           'Requires 10+2 (PCB) and valid NEET-UG qualification per NCISM and AYUSH counselling rules.',
         duration: '5.5 Years (incl. Internship)',
         icon: 'Leaf',
-        popular: 1,
+        popular: true,
         order: 4,
       },
       {
@@ -447,7 +437,7 @@ function seedInitialData(): void {
           'Requires 10+2 with Physics, Chemistry & Biology; admission follows respective state or university entrance/merit norms.',
         duration: '4.5 Years (incl. Internship)',
         icon: 'UserCheck',
-        popular: 0,
+        popular: false,
         order: 5,
       },
       {
@@ -461,7 +451,7 @@ function seedInitialData(): void {
           'Requires 10+2 with PCB; admission follows applicable state, AYUSH, or university eligibility guidelines.',
         duration: '5.5 Years (incl. Internship)',
         icon: 'Sparkles',
-        popular: 0,
+        popular: false,
         order: 6,
       },
 
@@ -477,7 +467,7 @@ function seedInitialData(): void {
           'Requires 10+2 pass from a recognized board meeting INC and state nursing council age and stream criteria.',
         duration: '2 Years',
         icon: 'HeartHandshake',
-        popular: 0,
+        popular: false,
         order: 7,
       },
       {
@@ -491,7 +481,7 @@ function seedInitialData(): void {
           'Requires 10+2 with English (minimum marks per INC / State Nursing Council rules).',
         duration: '3 Years',
         icon: 'ShieldPlus',
-        popular: 0,
+        popular: false,
         order: 8,
       },
       {
@@ -505,7 +495,7 @@ function seedInitialData(): void {
           'Requires 10+2 with Physics, Chemistry, Biology & English and applicable state/university entrance test (e.g., RUHS / INC norms).',
         duration: '4 Years',
         icon: 'Cross',
-        popular: 1,
+        popular: true,
         order: 9,
       },
       {
@@ -519,7 +509,7 @@ function seedInitialData(): void {
           'Requires B.Sc Nursing / Post Basic B.Sc Nursing, valid RN/RM registration, and minimum clinical experience per INC rules.',
         duration: '2 Years',
         icon: 'Award',
-        popular: 0,
+        popular: false,
         order: 10,
       },
 
@@ -535,7 +525,7 @@ function seedInitialData(): void {
           'Requires 10+2 with Physics, Chemistry and Biology or Mathematics as per Pharmacy Council of India (PCI) norms.',
         duration: '2 Years',
         icon: 'Pill',
-        popular: 0,
+        popular: false,
         order: 11,
       },
       {
@@ -549,7 +539,7 @@ function seedInitialData(): void {
           'Requires 10+2 with PCM or PCB and applicable state/university admission criteria under PCI regulations.',
         duration: '4 Years',
         icon: 'FlaskConical',
-        popular: 1,
+        popular: true,
         order: 12,
       },
       {
@@ -563,7 +553,7 @@ function seedInitialData(): void {
           'Requires B.Pharmacy from a PCI-approved institution; GPAT or university entrance rules apply per college.',
         duration: '2 Years',
         icon: 'Microscope',
-        popular: 0,
+        popular: false,
         order: 13,
       },
 
@@ -579,7 +569,7 @@ function seedInitialData(): void {
           'Requires 10+2 (Science stream preferred/required per respective state paramedical council & university norms).',
         duration: '2 Years',
         icon: 'TestTube2',
-        popular: 1,
+        popular: true,
         order: 14,
       },
       {
@@ -593,7 +583,7 @@ function seedInitialData(): void {
           'Requires 10+2 (Science / PCB / PCM as prescribed by the state paramedical council or university).',
         duration: '2 Years',
         icon: 'ScanLine',
-        popular: 0,
+        popular: false,
         order: 15,
       },
       {
@@ -607,7 +597,7 @@ function seedInitialData(): void {
           'Requires 10+2 with Science (PCB) subject to respective university or institution admission guidelines.',
         duration: '2–3 Years',
         icon: 'HeartPulse',
-        popular: 0,
+        popular: false,
         order: 16,
       },
       {
@@ -621,7 +611,7 @@ function seedInitialData(): void {
           'Requires 10+2 with Science stream per applicable paramedical institute or university eligibility rules.',
         duration: '2–3 Years',
         icon: 'Activity',
-        popular: 0,
+        popular: false,
         order: 17,
       },
       {
@@ -635,7 +625,7 @@ function seedInitialData(): void {
           'Requires 10+2 (Science stream preferred/required per respective paramedical council and institution norms).',
         duration: '2–3 Years',
         icon: 'Ambulance',
-        popular: 0,
+        popular: false,
         order: 18,
       },
 
@@ -651,7 +641,7 @@ function seedInitialData(): void {
           'Requires 10+2 from a recognized board; CLAT or university entrance/merit rules apply per institution.',
         duration: '5 Years',
         icon: 'Scale',
-        popular: 0,
+        popular: false,
         order: 19,
       },
       {
@@ -665,7 +655,7 @@ function seedInitialData(): void {
           'Requires a recognized bachelor’s degree (minimum marks and CAT/CMAT/MAT/university entrance rules apply per college).',
         duration: '2 Years',
         icon: 'Briefcase',
-        popular: 0,
+        popular: false,
         order: 20,
       },
       {
@@ -679,37 +669,33 @@ function seedInitialData(): void {
           'Requires a relevant postgraduate degree with minimum qualifying marks and UGC-NET / university PhD entrance qualification per UGC norms.',
         duration: '3–5 Years',
         icon: 'BookOpen',
-        popular: 0,
+        popular: false,
         order: 21,
       },
     ];
 
     for (const c of coursesSeed) {
-      insertCourse.run(
-        catIds[c.cat],
-        c.name,
-        c.short,
-        c.desc,
-        c.details,
-        c.eligibility,
-        c.duration,
-        c.icon,
-        '',
-        c.popular,
-        c.order
-      );
+      const id = await getNextSequence(COLLECTIONS.courses);
+      await coursesCol.insertOne({
+        id,
+        category_id: catIds[c.cat],
+        name: c.name,
+        short_name: c.short,
+        short_description: c.desc,
+        details: c.details,
+        eligibility_note: c.eligibility,
+        duration: c.duration,
+        icon_name: c.icon,
+        image_url: '',
+        is_popular: c.popular,
+        display_order: c.order,
+      });
     }
   }
 
   // Students: clearly identified sample showcase entries until real student profiles & photos are uploaded via Admin
-  const studentCount = db.prepare('SELECT COUNT(*) as c FROM students').get() as { c: number };
-  if (studentCount.c === 0) {
-    const insertStudent = db.prepare(`
-      INSERT INTO students (
-        name, photo_url, course_or_achievement, college_name,
-        achievement_details, academic_year, is_demo, display_order
-      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
-    `);
+  const studentsCol = getCollection<StudentProfile>(COLLECTIONS.students);
+  if ((await studentsCol.countDocuments()) === 0) {
     const demoStudents = [
       {
         name: 'Sample Student Profile 01',
@@ -749,84 +735,91 @@ function seedInitialData(): void {
       },
     ];
     for (const s of demoStudents) {
-      insertStudent.run(s.name, '', s.course, s.college, s.details, s.year, s.order);
+      const id = await getNextSequence(COLLECTIONS.students);
+      await studentsCol.insertOne({
+        id,
+        name: s.name,
+        photo_url: '',
+        course_or_achievement: s.course,
+        college_name: s.college,
+        achievement_details: s.details,
+        academic_year: s.year,
+        is_demo: true,
+        display_order: s.order,
+      });
     }
   }
 
-  // IMPORTANT: Teachers table intentionally seeded with 0 rows so the Homepage Teacher section is completely hidden by default.
-  // IMPORTANT: Results table intentionally seeded with 0 rows so no fabricated student results appear (honest empty state).
+  // IMPORTANT: Teachers collection intentionally seeded with 0 documents so the Homepage Teacher section is completely hidden by default.
+  // IMPORTANT: Results collection intentionally seeded with 0 documents so no fabricated student results appear (honest empty state).
 
-  const branchCount = db.prepare('SELECT COUNT(*) as c FROM branches').get() as { c: number };
-  if (branchCount.c === 0) {
-    const insertBranch = db.prepare(`
-      INSERT INTO branches (
-        name, city, status, address, phone, email, timings, maps_url, image_url, description, is_main, display_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertBranch.run(
-      'Bhilwara – Main Branch',
-      'Bhilwara, Rajasthan',
-      'operational',
-      '5-R-40, RC Vyas, Near Mother Terassa School, Choti Puliya Road, Bhilwara, Rajasthan',
-      '9413669776',
-      'info@academicplus.in',
-      'Mon – Sat, 10:00 AM – 6:30 PM',
-      'https://www.google.com/maps/search/?api=1&query=5-R-40+RC+Vyas+Near+Mother+Terassa+School+Choti+Puliya+Road+Bhilwara+Rajasthan',
-      '',
-      'Our flagship head office and main counselling centre in Bhilwara, offering direct one-on-one admission consultations with Dr. Ajay Singh Amera and our senior counselling team.',
-      1,
-      1
-    );
-    insertBranch.run(
-      'Udaipur Branch',
-      'Udaipur, Rajasthan',
-      'operational',
-      'Operational Centre — Address to be updated via Admin Panel, Udaipur, Rajasthan',
-      '9413669776',
-      'info@academicplus.in',
-      'Mon – Sat, 10:00 AM – 6:30 PM',
-      'https://www.google.com/maps/search/?api=1&query=Udaipur+Rajasthan',
-      '',
-      'Serving students and families across the Mewar region with full in-person counselling for Medical, Nursing, Pharmacy, Paramedical, and Higher Education programmes.',
-      0,
-      2
-    );
-    insertBranch.run(
-      'Ahmedabad Branch',
-      'Ahmedabad, Gujarat',
-      'coming_soon',
-      'Opening Soon in Ahmedabad, Gujarat',
-      '9413669776',
-      'info@academicplus.in',
-      'Launching Soon — Prior Appointments via Bhilwara Head Office',
-      'https://www.google.com/maps/search/?api=1&query=Ahmedabad+Gujarat',
-      '',
-      'Expanding Academic Plus’s trusted medical and higher education counselling footprint to Gujarat. Pre-counselling enquiries for Ahmedabad students are already open via WhatsApp and phone.',
-      0,
-      3
-    );
+  const branchesCol = getCollection<BranchItem>(COLLECTIONS.branches);
+  if ((await branchesCol.countDocuments()) === 0) {
+    const branchesSeed: Omit<BranchItem, 'id'>[] = [
+      {
+        name: 'Bhilwara – Main Branch',
+        city: 'Bhilwara, Rajasthan',
+        status: 'operational',
+        address:
+          '5-R-40, RC Vyas, Near Mother Terassa School, Choti Puliya Road, Bhilwara, Rajasthan',
+        phone: '9413669776',
+        email: 'info@academicplus.in',
+        timings: 'Mon – Sat, 10:00 AM – 6:30 PM',
+        maps_url:
+          'https://www.google.com/maps/search/?api=1&query=5-R-40+RC+Vyas+Near+Mother+Terassa+School+Choti+Puliya+Road+Bhilwara+Rajasthan',
+        image_url: '',
+        description:
+          'Our flagship head office and main counselling centre in Bhilwara, offering direct one-on-one admission consultations with Dr. Ajay Singh Amera and our senior counselling team.',
+        is_main: true,
+        display_order: 1,
+      },
+      {
+        name: 'Udaipur Branch',
+        city: 'Udaipur, Rajasthan',
+        status: 'operational',
+        address: 'Operational Centre — Address to be updated via Admin Panel, Udaipur, Rajasthan',
+        phone: '9413669776',
+        email: 'info@academicplus.in',
+        timings: 'Mon – Sat, 10:00 AM – 6:30 PM',
+        maps_url: 'https://www.google.com/maps/search/?api=1&query=Udaipur+Rajasthan',
+        image_url: '',
+        description:
+          'Serving students and families across the Mewar region with full in-person counselling for Medical, Nursing, Pharmacy, Paramedical, and Higher Education programmes.',
+        is_main: false,
+        display_order: 2,
+      },
+      {
+        name: 'Ahmedabad Branch',
+        city: 'Ahmedabad, Gujarat',
+        status: 'coming_soon',
+        address: 'Opening Soon in Ahmedabad, Gujarat',
+        phone: '9413669776',
+        email: 'info@academicplus.in',
+        timings: 'Launching Soon — Prior Appointments via Bhilwara Head Office',
+        maps_url: 'https://www.google.com/maps/search/?api=1&query=Ahmedabad+Gujarat',
+        image_url: '',
+        description:
+          'Expanding Academic Plus’s trusted medical and higher education counselling footprint to Gujarat. Pre-counselling enquiries for Ahmedabad students are already open via WhatsApp and phone.',
+        is_main: false,
+        display_order: 3,
+      },
+    ];
+
+    for (const branch of branchesSeed) {
+      const id = await getNextSequence(COLLECTIONS.branches);
+      await branchesCol.insertOne({ id, ...branch });
+    }
   }
 }
 
-export function getWebsiteSettings(): WebsiteSettings {
-  const row = db.prepare('SELECT * FROM website_settings WHERE id = 1').get() as Record<string, unknown>;
-  let navLinks = DEFAULT_NAV_LINKS;
-  let homeSections = DEFAULT_HOME_SECTIONS;
-  let whyChoose = DEFAULT_WHY_CHOOSE;
-  try {
-    navLinks = JSON.parse(String(row.nav_links_json || '[]'));
-  } catch {
-    navLinks = DEFAULT_NAV_LINKS;
-  }
-  try {
-    homeSections = { ...DEFAULT_HOME_SECTIONS, ...JSON.parse(String(row.home_sections_json || '{}')) };
-  } catch {
-    homeSections = DEFAULT_HOME_SECTIONS;
-  }
-  try {
-    whyChoose = JSON.parse(String(row.why_choose_json || '[]'));
-  } catch {
-    whyChoose = DEFAULT_WHY_CHOOSE;
+export async function getWebsiteSettings(): Promise<WebsiteSettings> {
+  const row = await getCollection<WebsiteSettings>(COLLECTIONS.websiteSettings).findOne(
+    { id: 1 },
+    { projection: { _id: 0 } }
+  );
+
+  if (!row) {
+    throw new Error('Website settings record not found.');
   }
 
   return {
@@ -847,18 +840,64 @@ export function getWebsiteSettings(): WebsiteSettings {
     social_linkedin: String(row.social_linkedin || ''),
     promo_banner_enabled: Boolean(row.promo_banner_enabled),
     promo_banner_text: String(row.promo_banner_text || ''),
-    nav_links: navLinks,
-    home_sections: homeSections,
-    why_choose: whyChoose,
-    updated_at: String(row.updated_at),
+    nav_links: Array.isArray(row.nav_links) ? row.nav_links : DEFAULT_NAV_LINKS,
+    home_sections: { ...DEFAULT_HOME_SECTIONS, ...(row.home_sections || {}) },
+    why_choose: Array.isArray(row.why_choose) ? row.why_choose : DEFAULT_WHY_CHOOSE,
+    updated_at: String(row.updated_at || ''),
   };
 }
 
-export function getPublicSiteData(): PublicSiteData {
-  const settings = getWebsiteSettings();
-  const bannersRaw = db
-    .prepare('SELECT * FROM banners ORDER BY display_order ASC, id ASC')
-    .all() as Record<string, unknown>[];
+export async function getPublicSiteData(): Promise<PublicSiteData> {
+  const [
+    settings,
+    bannersRaw,
+    directorRow,
+    categoriesRaw,
+    coursesRaw,
+    studentsRaw,
+    teachersRaw,
+    resultsRaw,
+    branchesRaw,
+  ] = await Promise.all([
+    getWebsiteSettings(),
+    getCollection<HeroBanner>(COLLECTIONS.banners)
+      .find({}, { projection: { _id: 0 } })
+      .sort({ display_order: 1, id: 1 })
+      .toArray(),
+    getCollection<DirectorProfile>(COLLECTIONS.directorProfile).findOne(
+      { id: 1 },
+      { projection: { _id: 0 } }
+    ),
+    getCollection<CourseCategory>(COLLECTIONS.courseCategories)
+      .find({}, { projection: { _id: 0 } })
+      .sort({ display_order: 1, id: 1 })
+      .toArray(),
+    getCollection<CourseItem>(COLLECTIONS.courses)
+      .find({}, { projection: { _id: 0 } })
+      .sort({ display_order: 1, id: 1 })
+      .toArray(),
+    getCollection<StudentProfile>(COLLECTIONS.students)
+      .find({}, { projection: { _id: 0 } })
+      .sort({ display_order: 1, id: 1 })
+      .toArray(),
+    getCollection<TeacherProfile>(COLLECTIONS.teachers)
+      .find({}, { projection: { _id: 0 } })
+      .sort({ display_order: 1, id: 1 })
+      .toArray(),
+    getCollection<ResultItem>(COLLECTIONS.results)
+      .find({}, { projection: { _id: 0 } })
+      .sort({ display_order: 1, id: -1 })
+      .toArray(),
+    getCollection<BranchItem>(COLLECTIONS.branches)
+      .find({}, { projection: { _id: 0 } })
+      .sort({ display_order: 1, id: 1 })
+      .toArray(),
+  ]);
+
+  if (!directorRow) {
+    throw new Error('Director profile record not found.');
+  }
+
   const banners: HeroBanner[] = bannersRaw.map((b) => ({
     id: Number(b.id),
     badge_text: String(b.badge_text || ''),
@@ -874,7 +913,6 @@ export function getPublicSiteData(): PublicSiteData {
     display_order: Number(b.display_order || 1),
   }));
 
-  const directorRow = db.prepare('SELECT * FROM director_profile WHERE id = 1').get() as Record<string, unknown>;
   const director: DirectorProfile = {
     id: Number(directorRow.id),
     name: String(directorRow.name),
@@ -887,41 +925,48 @@ export function getPublicSiteData(): PublicSiteData {
     mission: String(directorRow.mission),
     counselling_approach: String(directorRow.counselling_approach),
     quote: String(directorRow.quote),
-    updated_at: String(directorRow.updated_at),
+    updated_at: String(directorRow.updated_at || ''),
   };
 
-  const categories = db
-    .prepare('SELECT * FROM course_categories ORDER BY display_order ASC, id ASC')
-    .all() as CourseCategory[];
-
-  const coursesRaw = db
-    .prepare(`
-      SELECT c.*, cat.name as category_name, cat.slug as category_slug
-      FROM courses c
-      JOIN course_categories cat ON c.category_id = cat.id
-      ORDER BY cat.display_order ASC, c.display_order ASC, c.id ASC
-    `)
-    .all() as Record<string, unknown>[];
-  const courses: CourseItem[] = coursesRaw.map((c) => ({
-    id: Number(c.id),
-    category_id: Number(c.category_id),
-    category_name: String(c.category_name || ''),
-    category_slug: String(c.category_slug || ''),
-    name: String(c.name),
-    short_name: String(c.short_name || c.name),
-    short_description: String(c.short_description || ''),
-    details: String(c.details || ''),
-    eligibility_note: String(c.eligibility_note || ''),
-    duration: String(c.duration || ''),
-    icon_name: String(c.icon_name || 'GraduationCap'),
-    image_url: String(c.image_url || ''),
-    is_popular: Boolean(c.is_popular),
-    display_order: Number(c.display_order || 1),
+  const categories: CourseCategory[] = categoriesRaw.map((cat) => ({
+    id: Number(cat.id),
+    name: String(cat.name),
+    slug: String(cat.slug),
+    description: String(cat.description || ''),
+    display_order: Number(cat.display_order || 1),
   }));
 
-  const studentsRaw = db
-    .prepare('SELECT * FROM students ORDER BY display_order ASC, id ASC')
-    .all() as Record<string, unknown>[];
+  const categoryById = new Map<number, CourseCategory>(categories.map((cat) => [cat.id, cat]));
+
+  const courses: CourseItem[] = coursesRaw
+    .filter((c) => categoryById.has(Number(c.category_id)))
+    .map((c) => {
+      const cat = categoryById.get(Number(c.category_id))!;
+      return {
+        id: Number(c.id),
+        category_id: Number(c.category_id),
+        category_name: cat.name,
+        category_slug: cat.slug,
+        name: String(c.name),
+        short_name: String(c.short_name || c.name),
+        short_description: String(c.short_description || ''),
+        details: String(c.details || ''),
+        eligibility_note: String(c.eligibility_note || ''),
+        duration: String(c.duration || ''),
+        icon_name: String(c.icon_name || 'GraduationCap'),
+        image_url: String(c.image_url || ''),
+        is_popular: Boolean(c.is_popular),
+        display_order: Number(c.display_order || 1),
+      };
+    })
+    .sort((a, b) => {
+      const catA = categoryById.get(a.category_id)?.display_order ?? 0;
+      const catB = categoryById.get(b.category_id)?.display_order ?? 0;
+      if (catA !== catB) return catA - catB;
+      if (a.display_order !== b.display_order) return a.display_order - b.display_order;
+      return a.id - b.id;
+    });
+
   const students: StudentProfile[] = studentsRaw.map((s) => ({
     id: Number(s.id),
     name: String(s.name),
@@ -934,17 +979,28 @@ export function getPublicSiteData(): PublicSiteData {
     display_order: Number(s.display_order || 1),
   }));
 
-  const teachers = db
-    .prepare('SELECT * FROM teachers ORDER BY display_order ASC, id ASC')
-    .all() as TeacherProfile[];
+  const teachers: TeacherProfile[] = teachersRaw.map((t) => ({
+    id: Number(t.id),
+    name: String(t.name),
+    photo_url: String(t.photo_url || ''),
+    qualification: String(t.qualification || ''),
+    specialization: String(t.specialization || ''),
+    short_intro: String(t.short_intro || ''),
+    display_order: Number(t.display_order || 1),
+  }));
 
-  const results = db
-    .prepare('SELECT * FROM results ORDER BY display_order ASC, id DESC')
-    .all() as ResultItem[];
+  const results: ResultItem[] = resultsRaw.map((r) => ({
+    id: Number(r.id),
+    student_name: String(r.student_name),
+    photo_url: String(r.photo_url || ''),
+    course: String(r.course || ''),
+    college_name: String(r.college_name || ''),
+    academic_year: String(r.academic_year || ''),
+    achievement_highlight: String(r.achievement_highlight || ''),
+    description: String(r.description || ''),
+    display_order: Number(r.display_order || 1),
+  }));
 
-  const branchesRaw = db
-    .prepare('SELECT * FROM branches ORDER BY display_order ASC, id ASC')
-    .all() as Record<string, unknown>[];
   const branches: BranchItem[] = branchesRaw.map((b) => ({
     id: Number(b.id),
     name: String(b.name),
@@ -974,8 +1030,21 @@ export function getPublicSiteData(): PublicSiteData {
   };
 }
 
-export function getRecentEnquiries(limit = 50): EnquiryItem[] {
-  return db
-    .prepare('SELECT * FROM enquiries ORDER BY id DESC LIMIT ?')
-    .all(limit) as EnquiryItem[];
+export async function getRecentEnquiries(limit = 50): Promise<EnquiryItem[]> {
+  const rows = await getCollection<EnquiryItem>(COLLECTIONS.enquiries)
+    .find({}, { projection: { _id: 0 } })
+    .sort({ id: -1 })
+    .limit(limit)
+    .toArray();
+
+  return rows.map((e) => ({
+    id: Number(e.id),
+    student_name: String(e.student_name),
+    mobile_number: String(e.mobile_number),
+    interested_course: String(e.interested_course),
+    preferred_branch: String(e.preferred_branch),
+    message: String(e.message || ''),
+    status: e.status === 'contacted' || e.status === 'closed' ? e.status : 'new',
+    created_at: String(e.created_at || ''),
+  }));
 }

@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { db } from './db.ts';
+import {
+  COLLECTIONS,
+  getCollection,
+  type AdminSessionDoc,
+  type AdminUserDoc,
+} from './db.ts';
 import type { AdminUserInfo } from '../src/types/site.ts';
 
 export interface AuthedRequest extends Request {
@@ -42,25 +47,34 @@ export function getEnvAdminConfig(): { email: string; password: string } | null 
   return null;
 }
 
-export function hasAnyDbAdmin(): boolean {
-  const row = db.prepare('SELECT COUNT(*) as c FROM admin_users').get() as { c: number };
-  return row.c > 0;
+export async function hasAnyDbAdmin(): Promise<boolean> {
+  const count = await getCollection<AdminUserDoc>(COLLECTIONS.adminUsers).countDocuments();
+  return count > 0;
 }
 
-export function createSession(admin: AdminUserInfo): string {
+export async function createSession(admin: AdminUserInfo): Promise<string> {
   const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + SESSION_TTL_HOURS * 60 * 60 * 1000).toISOString();
-  db.prepare(
-    'INSERT INTO admin_sessions (token, admin_id, is_env_admin, env_email, expires_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(token, admin.id, admin.isEnvAdmin ? 1 : 0, admin.isEnvAdmin ? admin.email : null, expiresAt);
+  const expiresDate = new Date(Date.now() + SESSION_TTL_HOURS * 60 * 60 * 1000);
+  await getCollection<AdminSessionDoc>(COLLECTIONS.adminSessions).insertOne({
+    token,
+    admin_id: admin.id,
+    is_env_admin: Boolean(admin.isEnvAdmin),
+    env_email: admin.isEnvAdmin ? admin.email : null,
+    expires_at: expiresDate.toISOString(),
+    expires_at_date: expiresDate,
+    created_at: new Date().toISOString(),
+  });
   return token;
 }
 
-export function deleteSession(token: string): void {
-  db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
+export async function deleteSession(token: string): Promise<void> {
+  await getCollection<AdminSessionDoc>(COLLECTIONS.adminSessions).deleteOne({ token });
 }
 
-export function authenticateAdmin(identifier: string, password: string): AdminUserInfo | null {
+export async function authenticateAdmin(
+  identifier: string,
+  password: string
+): Promise<AdminUserInfo | null> {
   const cleanId = identifier.trim().toLowerCase();
   const envAdmin = getEnvAdminConfig();
   if (envAdmin) {
@@ -80,9 +94,9 @@ export function authenticateAdmin(identifier: string, password: string): AdminUs
     }
   }
 
-  const row = db
-    .prepare('SELECT * FROM admin_users WHERE lower(email) = ? OR lower(username) = ? LIMIT 1')
-    .get(cleanId, cleanId) as Record<string, unknown> | undefined;
+  const row = await getCollection<AdminUserDoc>(COLLECTIONS.adminUsers).findOne({
+    $or: [{ email: cleanId }, { username: cleanId }],
+  });
 
   if (!row) return null;
   const ok = verifyPassword(password, String(row.password_hash));
@@ -97,66 +111,75 @@ export function authenticateAdmin(identifier: string, password: string): AdminUs
   };
 }
 
-export function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
+export async function requireAdmin(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
 
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Invalid authentication token.' });
-    return;
-  }
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      res.status(401).json({ error: 'Invalid authentication token.' });
+      return;
+    }
 
-  const session = db
-    .prepare('SELECT * FROM admin_sessions WHERE token = ? LIMIT 1')
-    .get(token) as Record<string, unknown> | undefined;
+    const sessionsCol = getCollection<AdminSessionDoc>(COLLECTIONS.adminSessions);
+    const session = await sessionsCol.findOne({ token });
 
-  if (!session) {
-    res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
-    return;
-  }
+    if (!session) {
+      res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
+      return;
+    }
 
-  const expiresAt = Date.parse(String(session.expires_at));
-  if (Number.isNaN(expiresAt) || expiresAt < Date.now()) {
-    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
-    res.status(401).json({ error: 'Session expired. Please log in again.' });
-    return;
-  }
+    const expiresAt = Date.parse(String(session.expires_at));
+    if (Number.isNaN(expiresAt) || expiresAt < Date.now()) {
+      await sessionsCol.deleteOne({ token });
+      res.status(401).json({ error: 'Session expired. Please log in again.' });
+      return;
+    }
 
-  if (Number(session.is_env_admin) === 1) {
-    const email = String(session.env_email || 'admin@academicplus.in');
+    if (session.is_env_admin) {
+      const email = String(session.env_email || 'admin@academicplus.in');
+      req.admin = {
+        id: 0,
+        email,
+        username: email.split('@')[0],
+        full_name: 'Academic Plus Administrator',
+        isEnvAdmin: true,
+      };
+      req.sessionToken = token;
+      next();
+      return;
+    }
+
+    const adminRow = await getCollection<AdminUserDoc>(COLLECTIONS.adminUsers).findOne(
+      { id: Number(session.admin_id) },
+      { projection: { id: 1, email: 1, username: 1, full_name: 1 } }
+    );
+
+    if (!adminRow) {
+      await sessionsCol.deleteOne({ token });
+      res.status(401).json({ error: 'Admin account not found.' });
+      return;
+    }
+
     req.admin = {
-      id: 0,
-      email,
-      username: email.split('@')[0],
-      full_name: 'Academic Plus Administrator',
-      isEnvAdmin: true,
+      id: Number(adminRow.id),
+      email: String(adminRow.email),
+      username: String(adminRow.username),
+      full_name: String(adminRow.full_name || 'Administrator'),
+      isEnvAdmin: false,
     };
     req.sessionToken = token;
     next();
-    return;
+  } catch (error) {
+    console.error('Auth middleware error:', error);
+    res.status(500).json({ error: 'Unable to verify authentication session.' });
   }
-
-  const adminRow = db
-    .prepare('SELECT id, email, username, full_name FROM admin_users WHERE id = ? LIMIT 1')
-    .get(Number(session.admin_id)) as Record<string, unknown> | undefined;
-
-  if (!adminRow) {
-    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
-    res.status(401).json({ error: 'Admin account not found.' });
-    return;
-  }
-
-  req.admin = {
-    id: Number(adminRow.id),
-    email: String(adminRow.email),
-    username: String(adminRow.username),
-    full_name: String(adminRow.full_name || 'Administrator'),
-    isEnvAdmin: false,
-  };
-  req.sessionToken = token;
-  next();
 }
