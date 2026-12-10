@@ -76,7 +76,7 @@ const IMAGE_MIME_BY_EXT: Record<'.png' | '.jpg' | '.webp', string> = {
 };
 
 // Serve uploaded media stored in MongoDB with safe headers and long-lived immutable caching
-app.get('/uploads/:filename', async (req, res) => {
+const serveUploadedMedia: express.RequestHandler = async (req, res) => {
   try {
     const filename = String(req.params.filename || '').trim();
     if (!/^[a-f0-9-]+\.(png|jpg|webp)$/i.test(filename)) {
@@ -102,7 +102,10 @@ app.get('/uploads/:filename', async (req, res) => {
     console.error('Serve uploaded media error:', error);
     res.status(500).json({ error: 'Unable to load image.' });
   }
-});
+};
+
+app.get('/uploads/:filename', serveUploadedMedia);
+app.get('/api/uploads/:filename', serveUploadedMedia);
 
 function sanitizeUrl(value: unknown): string {
   const raw = String(value ?? '').trim();
