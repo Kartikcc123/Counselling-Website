@@ -14,7 +14,7 @@ import type {
   TeacherProfile,
   WebsiteSettings,
   WhyChooseItem,
-} from '../src/types/site.ts';
+} from '../src/types/site.js';
 
 export interface CounterDoc {
   _id: string;

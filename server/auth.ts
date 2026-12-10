@@ -5,8 +5,8 @@ import {
   getCollection,
   type AdminSessionDoc,
   type AdminUserDoc,
-} from './db.ts';
-import type { AdminUserInfo } from '../src/types/site.ts';
+} from './db.js';
+import type { AdminUserInfo } from '../src/types/site.js';
 
 export interface AuthedRequest extends Request {
   admin?: AdminUserInfo;
